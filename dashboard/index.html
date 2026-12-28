@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>蓝牙温湿度网关 · 实时看板</title>
+<style>
+  :root {
+    --bg: #f2f5f8;
+    --card: #ffffff;
+    --ink: #16202b;
+    --muted: #6c7a89;
+    --line: #e5eaf0;
+    --ok: #12b886;
+    --warn: #f08c00;
+    --bad: #e03131;
+    --temp: #e8590c;
+    --humi: #1c7ed6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.5;
+  }
+  main { max-width: 1120px; margin: 0 auto; padding: 28px 20px 36px; }
+  .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+  h1 { margin: 0; font-size: 24px; font-weight: 600; letter-spacing: .2px; }
+  .sub { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+  .status { display: flex; align-items: center; gap: 10px; padding-top: 4px; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; font-size: 13px; font-weight: 500; }
+  .pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .pill.ok { color: #0b7a5c; background: #dbf5ec; }
+  .pill.wait { color: #8a6d1a; background: #fbf0d2; }
+  .pill.warn { color: #9a5b00; background: #ffe9cc; }
+  .pill.bad { color: #a61e1e; background: #fde2e2; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; color: var(--muted); }
+  .devbar { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-bottom: 14px; }
+  .devchip {
+    display: flex; align-items: center; gap: 12px; text-align: left;
+    background: var(--card); border: 1.5px solid var(--line); border-radius: 14px;
+    padding: 12px 16px; cursor: pointer; font: inherit; color: var(--ink);
+    box-shadow: 0 1px 2px rgba(18, 32, 47, .04);
+  }
+  .devchip:hover { border-color: #c9d4e0; }
+  .devchip.on { border-color: #16202b; box-shadow: 0 0 0 2px rgba(22, 32, 47, .12); }
+  .devdot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: #c3ccd6; }
+  .devdot.ok { background: var(--ok); }
+  .devdot.wait { background: var(--warn); }
+  .devdot.bad { background: var(--bad); }
+  .devtxt { display: flex; flex-direction: column; min-width: 0; }
+  .devtxt b { font-size: 14px; font-weight: 600; }
+  .devtxt .mono { font-size: 11.5px; }
+  .devmeta { margin-left: auto; text-align: right; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .devmeta b { display: block; font-size: 14px; color: var(--ink); }
+  .curdev { margin-top: 14px; font-size: 13px; color: var(--muted); display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .curdev b { color: var(--ink); font-size: 14px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 14px; margin-top: 10px; }
+  @media (min-width: 1024px) {
+    /* 宽屏固定一行 6 张卡，给温差卡多留一点宽度放时间范围控件 */
+    .cards { grid-template-columns: 1fr 1fr 1.5fr 1fr 1fr 1fr; }
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 16px 18px 14px;
+    box-shadow: 0 1px 2px rgba(18, 32, 47, .04);
+  }
+  .label { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+  .value { display: flex; align-items: baseline; gap: 5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .value .num { font-size: 34px; letter-spacing: -.5px; }
+  .value .unit { font-size: 14px; font-weight: 400; color: var(--muted); }
+  .card.temp .value .num { color: var(--temp); }
+  .card.humi .value .num { color: var(--humi); }
+  .card.delta .value .num { color: #7048e8; }
+  .meta { margin-top: 6px; font-size: 12px; color: var(--muted); }
+  .delta-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; height: 20px; margin-bottom: 6px; }
+  .delta-head .label { margin-bottom: 0; white-space: nowrap; }
+  .delta-ctl { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; white-space: nowrap; font-size: 11.5px; color: var(--muted); }
+  select.mini, input.mini {
+    font: inherit;
+    font-size: 12px;
+    height: 24px;
+    padding: 1px 6px;
+    border-radius: 7px;
+    border: 1px solid var(--line);
+    background: #fff;
+    color: var(--ink);
+  }
+  .delta-ctl select.mini, .delta-ctl input.mini { height: 20px; padding: 0 3px; font-size: 11.5px; border-radius: 6px; }
+  .delta-ctl select.mini { max-width: 92px; }
+  input.mini { width: 54px; }
+  .delta-ctl input.mini { width: 36px; padding: 0 3px; }
+  .delta-ctl .min-unit { font-size: 11px; }
+  @media (max-width: 1023px) {
+    .delta-head { height: auto; flex-wrap: wrap; }
+    .delta-ctl { flex-wrap: wrap; }
+  }
+  .rangebar {
+    margin-top: 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px 14px;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+  }
+  .rb-title { font-size: 13px; color: var(--muted); }
+  .btn-group { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+  .btn-group button {
+    border: 0;
+    background: #fff;
+    color: var(--ink);
+    font: inherit;
+    font-size: 12.5px;
+    padding: 5px 11px;
+    cursor: pointer;
+    border-right: 1px solid var(--line);
+  }
+  .btn-group button:last-child { border-right: 0; }
+  .btn-group button:hover { background: #f4f7fa; }
+  .btn-group button.on { background: #16202b; color: #fff; }
+  .datepick { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
+  .datepick input { font: inherit; font-size: 12.5px; height: 27px; padding: 1px 8px; border-radius: 8px; border: 1px solid var(--line); color: var(--ink); background: #fff; }
+  .chart-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 14px; }
+  @media (max-width: 820px) { .chart-grid { grid-template-columns: 1fr; } }
+  .chart { padding: 14px 14px 8px; }
+  .chart-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 2px; padding: 0 4px; font-size: 14px; font-weight: 500; }
+  .chart-head .ttl { display: inline-flex; align-items: center; gap: 7px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  .dot.temp { background: var(--temp); }
+  .dot.humi { background: var(--humi); }
+  .chartbox { width: 100%; height: 330px; }
+  .queue-card { margin-top: 14px; padding: 0; overflow: hidden; }
+  .queue-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px 16px 12px; font-size: 14px; font-weight: 500; }
+  .queue-head code { background: #e9eef4; padding: 1px 6px; border-radius: 4px; color: #33414f; font-size: 12px; font-weight: 400; }
+  .queue-tools { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 12px; font-weight: 400; color: var(--muted); }
+  .queue-tools label { display: inline-flex; align-items: center; gap: 6px; }
+  .tablewrap { max-height: 380px; overflow: auto; border-top: 1px solid var(--line); }
+  table.q { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.q th, table.q td { padding: 8px 14px; text-align: left; border-bottom: 1px solid #eef2f6; white-space: nowrap; }
+  table.q th { font-size: 12px; color: var(--muted); font-weight: 500; background: #fafbfc; position: sticky; top: 0; z-index: 1; }
+  table.q tr:last-child td { border-bottom: 0; }
+  table.q tbody tr:first-child td { background: #f3fbf8; }
+  table.q td.num { font-variant-numeric: tabular-nums; }
+  table.q td.devcell { white-space: normal; line-height: 1.35; }
+  table.q td.devcell .mono { display: block; font-size: 11px; }
+  table.q td.raw { white-space: normal; word-break: break-all; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11.5px; color: #4a5866; }
+  td.empty { padding: 26px; text-align: center; color: var(--muted); font-size: 13px; }
+  footer { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 16px; padding: 0 4px; color: var(--muted); font-size: 12px; }
+  footer code { background: #e9eef4; padding: 1px 6px; border-radius: 4px; color: #33414f; }
+  footer b { color: var(--ink); }
+</style>
+</head>
+<body>
+<main>
+  <header class="top">
+    <div>
+      <h1>蓝牙温湿度网关 · 实时看板</h1>
+      <p class="sub">LYWSD03MMC（pvvx / BTHome）→ ESP32 网关 → RabbitMQ MQTT → 本页</p>
+    </div>
+    <div class="status">
+      <span id="pill" class="pill wait">连接中…</span>
+      <span id="broker" class="mono"></span>
+    </div>
+  </header>
+
+  <section class="devbar" id="devBar"></section>
+
+  <div class="curdev">当前查看设备：<b id="curDevName">--</b> <span class="mono" id="curDevMac"></span></div>
+
+  <section class="cards">
+    <article class="card temp">
+      <div class="label">温度</div>
+      <div class="value"><span class="num" id="temp">--</span><span class="unit">°C</span></div>
+      <div class="meta" id="tempMeta">等待数据</div>
+    </article>
+    <article class="card humi">
+      <div class="label">湿度</div>
+      <div class="value"><span class="num" id="humi">--</span><span class="unit">%RH</span></div>
+      <div class="meta" id="humiMeta">等待数据</div>
+    </article>
+    <article class="card delta">
+      <div class="delta-head">
+        <span class="label" title="所选时段内最高温 − 最低温">温差</span>
+        <div class="delta-ctl">
+          <select id="deltaRange" class="mini">
+            <option value="5">近 5 分钟</option>
+            <option value="10" selected>近 10 分钟</option>
+            <option value="30">近 30 分钟</option>
+            <option value="60">近 1 小时</option>
+            <option value="custom">自定义…</option>
+          </select>
+          <span id="deltaCustomWrap" hidden><input id="deltaCustom" class="mini" type="number" min="1" max="10080" step="1" value="15"><span class="min-unit">分</span></span>
+        </div>
+      </div>
+      <div class="value"><span class="num" id="delta">--</span><span class="unit">°C</span></div>
+      <div class="meta" id="deltaMeta">--</div>
+    </article>
+    <article class="card">
+      <div class="label">电量</div>
+      <div class="value"><span class="num" id="batt">--</span><span class="unit">%</span></div>
+      <div class="meta" id="battMeta">--</div>
+    </article>
+    <article class="card">
+      <div class="label">蓝牙信号</div>
+      <div class="value"><span class="num" id="rssi">--</span><span class="unit">dBm</span></div>
+      <div class="meta">ESP32 接收强度</div>
+    </article>
+    <article class="card">
+      <div class="label">最近更新</div>
+      <div class="value"><span class="num" id="age">--</span><span class="unit">秒前</span></div>
+      <div class="meta" id="updatedAt">--</div>
+    </article>
+  </section>
+
+  <section>
+    <div class="card rangebar">
+      <span class="rb-title">时间范围</span>
+      <div class="btn-group" id="rangeBtns">
+        <button type="button" data-mode="live" class="on">实时</button>
+        <button type="button" data-mode="1h">近 1 小时</button>
+        <button type="button" data-mode="6h">近 6 小时</button>
+        <button type="button" data-mode="today">今天</button>
+        <button type="button" data-mode="7d">近 7 天</button>
+        <button type="button" data-mode="30d">近 30 天</button>
+      </div>
+      <label class="datepick">查看某天 <input type="date" id="pickDate"></label>
+      <span class="mono" id="rangeLabel"></span>
+    </div>
+
+    <div class="chart-grid">
+      <article class="card chart">
+        <div class="chart-head">
+          <span class="ttl"><i class="dot temp"></i>温度 (°C)</span>
+          <span class="mono" id="tInfo"></span>
+        </div>
+        <div id="tempChart" class="chartbox"></div>
+      </article>
+      <article class="card chart">
+        <div class="chart-head">
+          <span class="ttl"><i class="dot humi"></i>湿度 (%)</span>
+          <span class="mono" id="hInfo"></span>
+        </div>
+        <div id="humiChart" class="chartbox"></div>
+      </article>
+    </div>
+  </section>
+
+  <section id="queue">
+    <article class="card queue-card">
+      <div class="queue-head">
+        <span>RabbitMQ 队列消息记录 · <code>thermo_state_log</code></span>
+        <span class="queue-tools">
+          <label>显示条数
+            <select id="qCount" class="mini">
+              <option value="50" selected>50</option>
+              <option value="100">100</option>
+              <option value="200">200</option>
+              <option value="500">500</option>
+            </select>
+          </label>
+          <span id="qStatus" class="mono">加载中…</span>
+        </span>
+      </div>
+      <div class="tablewrap">
+        <table class="q">
+          <thead>
+            <tr>
+              <th>序号</th>
+              <th>设备（名称 / MAC）</th>
+              <th>时间</th>
+              <th>温度 (°C)</th>
+              <th>湿度 (%)</th>
+              <th>电量 (%)</th>
+              <th>信号 (dBm)</th>
+              <th>原始 Payload</th>
+            </tr>
+          </thead>
+          <tbody id="qRows">
+            <tr><td colspan="8" class="empty">加载中…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </article>
+  </section>
+
+  <footer>
+    <span>Topic: <code>thermometer/{1,2}/state</code></span>
+    <span>Broker: <code id="brokerFoot">--</code></span>
+    <span>已收到 <b id="count">0</b> 条</span>
+    <span>设备: <code>thermometer-1</code> / <code>thermometer-2</code></span>
+    <span>队列: <code>thermo_state_log</code>（最多保留 1000 条）</span>
+  </footer>
+</main>
+
+<script src="./echarts.min.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+let chartT = null;
+let chartH = null;
+let rangeMode = "live";
+let rangeTimer = null;
+let histSeq = 0;
+let deltaMinutes = 10;
+let lastQueueKey = "";
+let selDev = null;
+let lastState = null;
+
+function fmt(v, digits) {
+  if (v === null || v === undefined || Number.isNaN(Number(v))) return "--";
+  return Number(v).toFixed(digits);
+}
+
+function timeStr(ts) {
+  const d = new Date(ts * 1000);
+  const p = (n) => String(n).padStart(2, "0");
+  return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+}
+
+function msgTimeStr(ts) {
+  if (!ts) return "—";
+  const d = new Date(ts * 1000);
+  const p = (n) => String(n).padStart(2, "0");
+  return p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+}
+
+function shortDT(ts) {
+  const d = new Date(ts * 1000);
+  const p = (n) => String(n).padStart(2, "0");
+  return p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+}
+
+// ===== 单个折线图（带底部可拖动缩放条）=====
+function makeChart(elId, name, color, unit, rgb) {
+  const c = echarts.init($(elId));
+  c.setOption({
+    animationDuration: 300,
+    animationDurationUpdate: 300,
+    tooltip: {
+      trigger: "axis",
+      axisPointer: { type: "line", lineStyle: { color: "#9aa7b5", type: "dashed" } },
+      backgroundColor: "rgba(22, 32, 43, 0.92)",
+      borderWidth: 0,
+      padding: [8, 12],
+      textStyle: { color: "#fff", fontSize: 12 },
+      formatter: function (params) {
+        if (!params || !params.length) return "";
+        const p = params[0];
+        const t = new Date(p.value[0]);
+        const pad = (n) => String(n).padStart(2, "0");
+        const time = pad(t.getMonth() + 1) + "-" + pad(t.getDate()) + " " + pad(t.getHours()) + ":" + pad(t.getMinutes()) + ":" + pad(t.getSeconds());
+        return '<div style="opacity:.75;margin-bottom:3px">' + time + '</div>' +
+          '<div style="display:flex;align-items:center;gap:6px;line-height:1.7">' +
+          '<span style="width:8px;height:8px;border-radius:50%;background:' + color + ';display:inline-block"></span>' +
+          name + "：" + fmt(p.value[1], 2) + " " + unit + "</div>";
+      },
+    },
+    grid: { left: 52, right: 18, top: 18, bottom: 62 },
+    xAxis: {
+      type: "time",
+      axisLine: { lineStyle: { color: "#dfe6ee" } },
+      axisTick: { show: false },
+      splitLine: { show: false },
+      axisLabel: { color: "#8a94a3", fontSize: 11, hideOverlap: true },
+    },
+    yAxis: {
+      type: "value",
+      scale: true,
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: color, fontSize: 11, formatter: (v) => Number(v).toFixed(1) },
+      splitLine: { lineStyle: { color: "#eef2f6" } },
+    },
+    dataZoom: [
+      { type: "inside", xAxisIndex: 0, throttle: 50 },
+      {
+        type: "slider",
+        xAxisIndex: 0,
+        height: 18,
+        bottom: 10,
+        borderColor: "transparent",
+        backgroundColor: "#f3f6f9",
+        fillerColor: "rgba(" + rgb + ", 0.16)",
+        handleStyle: { color: color, borderColor: color },
+        moveHandleStyle: { color: color },
+        showDetail: false,
+        brushSelect: true,
+        brushStyle: { color: color, opacity: 0.18 },
+        dataBackground: {
+          lineStyle: { color: color, opacity: 0.45 },
+          areaStyle: { color: color, opacity: 0.12 },
+        },
+      },
+    ],
+    series: [
+      {
+        name: name,
+        type: "line",
+        smooth: 0.25,
+        symbol: "circle",
+        symbolSize: 5,
+        showSymbol: false,
+        lineStyle: { width: 2.4, color: color },
+        itemStyle: { color: color },
+        emphasis: { scale: 1.6 },
+        areaStyle: {
+          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+            { offset: 0, color: "rgba(" + rgb + ", 0.16)" },
+            { offset: 1, color: "rgba(" + rgb + ", 0)" },
+          ]),
+        },
+        data: [],
+      },
+    ],
+  });
+  return c;
+}
+
+function initCharts() {
+  if (chartT) return;
+  chartT = makeChart("tempChart", "温度", "#e8590c", "°C", "232, 89, 12");
+  chartH = makeChart("humiChart", "湿度", "#1c7ed6", "%", "28, 126, 214");
+  echarts.connect([chartT, chartH]);  // 两个图的缩放 / 提示联动
+}
+
+// ===== 时间范围 =====
+function rangeWindow(mode) {
+  const now = Date.now() / 1000;
+  if (mode === "live") return [now - 30 * 60, now];
+  if (mode === "1h") return [now - 3600, now];
+  if (mode === "6h") return [now - 6 * 3600, now];
+  if (mode === "today") {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return [d.getTime() / 1000, now];
+  }
+  if (mode === "7d") return [now - 7 * 86400, now];
+  if (mode === "30d") return [now - 30 * 86400, now];
+  if (mode === "date") {
+    const v = $("pickDate").value;
+    if (!v) return [now - 86400, now];
+    const p = v.split("-").map(Number);
+    const from = new Date(p[0], p[1] - 1, p[2], 0, 0, 0).getTime() / 1000;
+    return [from, from + 86400];
+  }
+  return [now - 1800, now];
+}
+
+function applyHistory(data, from, to, resetZoom) {
+  initCharts();
+  const pts = data.points || [];
+  const t = [];
+  const h = [];
+  let tmin = Infinity, tmax = -Infinity, hmin = Infinity, hmax = -Infinity;
+  pts.forEach((p) => {
+    const x = Math.round(p.ts * 1000);
+    if (typeof p.temperature === "number") {
+      t.push([x, p.temperature]);
+      tmin = Math.min(tmin, p.temperature);
+      tmax = Math.max(tmax, p.temperature);
+    }
+    if (typeof p.humidity === "number") {
+      h.push([x, p.humidity]);
+      hmin = Math.min(hmin, p.humidity);
+      hmax = Math.max(hmax, p.humidity);
+    }
+  });
+  chartT.setOption({ series: [{ data: t }] });
+  chartH.setOption({ series: [{ data: h }] });
+  if (resetZoom) {
+    const z = [{ start: 0, end: 100 }, { start: 0, end: 100 }];
+    chartT.setOption({ dataZoom: z });
+    chartH.setOption({ dataZoom: z });
+  }
+  $("tInfo").textContent = t.length ? tmin.toFixed(2) + " ~ " + tmax.toFixed(2) + " °C" : "暂无数据";
+  $("hInfo").textContent = h.length ? hmin.toFixed(2) + " ~ " + hmax.toFixed(2) + " %" : "暂无数据";
+
+  const now = Date.now() / 1000;
+  let label = shortDT(from) + " ~ " + shortDT(Math.min(to, now)) + " · " + pts.length + " 个点";
+  if (data.bucket && data.bucket >= 60) label += " · 按 " + Math.round(data.bucket / 60) + " 分钟聚合";
+  if (!pts.length && data.coverage && data.coverage.first) {
+    label += " · 该时段暂无数据（最早数据 " + shortDT(data.coverage.first) + "）";
+  }
+  $("rangeLabel").textContent = label;
+}
+
+function scheduleHistory() {
+  clearTimeout(rangeTimer);
+  const delay = rangeMode === "live" ? 5000 : 30000;
+  rangeTimer = setTimeout(() => loadHistory(false), delay);
+}
+
+async function loadHistory(resetZoom) {
+  if (!selDev) return;
+  const seq = ++histSeq;
+  const device = selDev;
+  const [from, to] = rangeWindow(rangeMode);
+  try {
+    const res = await fetch("/api/history?device=" + encodeURIComponent(device) + "&from=" + Math.floor(from) + "&to=" + Math.ceil(to + 5), { cache: "no-store" });
+    const data = await res.json();
+    if (seq !== histSeq || device !== selDev) return;
+    applyHistory(data, from, to, resetZoom);
+  } catch (e) {
+    if (seq === histSeq) $("rangeLabel").textContent = "历史数据读取失败";
+  }
+  scheduleHistory();
+}
+
+document.querySelectorAll("#rangeBtns button").forEach((b) => {
+  b.addEventListener("click", () => {
+    document.querySelectorAll("#rangeBtns button").forEach((x) => x.classList.remove("on"));
+    b.classList.add("on");
+    rangeMode = b.dataset.mode;
+    loadHistory(true);
+  });
+});
+$("pickDate").addEventListener("change", () => {
+  if (!$("pickDate").value) return;
+  document.querySelectorAll("#rangeBtns button").forEach((x) => x.classList.remove("on"));
+  rangeMode = "date";
+  loadHistory(true);
+});
+
+// ===== 温差卡片 =====
+async function loadDelta() {
+  if (!selDev) return;
+  const device = selDev;
+  const now = Date.now() / 1000;
+  const from = now - deltaMinutes * 60;
+  try {
+    const res = await fetch("/api/history?device=" + encodeURIComponent(device) + "&from=" + Math.floor(from) + "&to=" + Math.ceil(now + 5), { cache: "no-store" });
+    const data = await res.json();
+    if (device !== selDev) return;
+    const pts = (data.points || []).filter((p) => typeof p.temperature === "number" && p.ts >= from);
+    if (!pts.length) {
+      $("delta").textContent = "--";
+      $("deltaMeta").textContent = deltaMinutes + " 分钟内暂无数据";
+    } else {
+      const vals = pts.map((p) => p.temperature);
+      const mn = Math.min(...vals);
+      const mx = Math.max(...vals);
+      $("delta").textContent = (mx - mn).toFixed(2);
+      const covered = pts[0].ts <= from + 30;
+      $("deltaMeta").textContent = "高 " + mx.toFixed(2) + " / 低 " + mn.toFixed(2) + " °C" +
+        (covered ? "" : " · 数据自 " + shortDT(pts[0].ts) + " 起");
+    }
+  } catch (e) { /* ignore */ }
+  setTimeout(loadDelta, 10000);
+}
+
+function applyDeltaControls() {
+  const sel = $("deltaRange").value;
+  if (sel === "custom") {
+    $("deltaCustomWrap").hidden = false;
+    let v = parseInt($("deltaCustom").value, 10);
+    if (!Number.isFinite(v) || v < 1) v = 10;
+    if (v > 10080) v = 10080;
+    $("deltaCustom").value = v;
+    deltaMinutes = v;
+  } else {
+    $("deltaCustomWrap").hidden = true;
+    deltaMinutes = Number(sel);
+  }
+  loadDelta();
+}
+$("deltaRange").addEventListener("change", applyDeltaControls);
+$("deltaCustom").addEventListener("change", applyDeltaControls);
+
+// ===== RabbitMQ 队列消息表 =====
+function renderQueue(data) {
+  if (data.error) {
+    $("qStatus").textContent = "读取失败：" + data.error;
+    return;
+  }
+  const items = data.items || [];
+  const key = items.length + ":" + (items.length ? items[0].raw + (items[0].payload ? items[0].payload.ts : "") : 0) + ":" + (data.total || 0);
+  $("qStatus").textContent = "队列共 " + (data.total ?? "--") + " 条 · 刷新于 " + timeStr(data.fetched_at);
+  if (key === lastQueueKey) return;
+  lastQueueKey = key;
+
+  if (!items.length) {
+    $("qRows").innerHTML = '<tr><td colspan="8" class="empty">队列里还没有消息，等网关上报后这里会出现记录</td></tr>';
+    return;
+  }
+  const html = items.map((it, idx) => {
+    const d = it.payload || {};
+    return "<tr>" +
+      '<td class="num">' + (idx + 1) + "</td>" +
+      '<td class="devcell"><b>' + (d.device || "—") + '</b><span class="mono">' + (d.mac || "") + "</span></td>" +
+      '<td class="num">' + msgTimeStr(d.ts) + "</td>" +
+      '<td class="num">' + fmt(d.temperature, 2) + "</td>" +
+      '<td class="num">' + fmt(d.humidity, 2) + "</td>" +
+      '<td class="num">' + fmt(d.battery, 0) + "</td>" +
+      '<td class="num">' + fmt(d.rssi, 0) + "</td>" +
+      '<td class="raw">' + (it.raw || "") + "</td>" +
+      "</tr>";
+  }).join("");
+  $("qRows").innerHTML = html;
+}
+
+async function loadQueue() {
+  try {
+    const count = $("qCount").value;
+    const res = await fetch("/api/queue/messages?count=" + count, { cache: "no-store" });
+    renderQueue(await res.json());
+  } catch (e) {
+    $("qStatus").textContent = "看板服务未连接";
+  }
+  setTimeout(loadQueue, 4000);
+}
+$("qCount").addEventListener("change", () => { lastQueueKey = ""; loadQueue(); });
+
+// ===== 设备切换 =====
+function devOnline(s, d) {
+  return s.mqtt_connected && s.gateway_availability !== "offline" && d.age !== null && d.age <= 90;
+}
+
+function renderDevBar(s) {
+  const bar = $("devBar");
+  const devs = s.devices || [];
+  const html = devs.map((d) => {
+    const on = devOnline(s, d);
+    const dotCls = on ? "ok" : (d.age === null ? "wait" : "bad");
+    const dlt = d.latest;
+    const meta = dlt
+      ? "<b>" + fmt(dlt.temperature, 2) + " °C · " + fmt(dlt.humidity, 1) + " %</b>" + (d.age === null ? "" : Math.round(d.age) + " 秒前")
+      : "<b>暂无数据</b>";
+    return '<button type="button" class="devchip' + (d.name === selDev ? " on" : "") + '" data-dev="' + d.name + '">' +
+      '<span class="devdot ' + dotCls + '"></span>' +
+      '<span class="devtxt"><b>' + d.name + '</b><span class="mono">' + d.mac + '</span></span>' +
+      '<span class="devmeta">' + meta + "</span>" +
+      "</button>";
+  }).join("");
+  bar.innerHTML = html;
+}
+
+$("devBar").addEventListener("click", (e) => {
+  const chip = e.target.closest(".devchip");
+  if (!chip) return;
+  const name = chip.dataset.dev;
+  if (!name || name === selDev) return;
+  selDev = name;
+  if (lastState) render(lastState);
+  loadHistory(true);
+  loadDelta();
+});
+
+// ===== 状态卡片 =====
+function setPill(text, cls) {
+  const p = $("pill");
+  p.textContent = text;
+  p.className = "pill " + cls;
+}
+
+function render(s) {
+  lastState = s;
+  if (s.broker) {
+    $("broker").textContent = "MQTT " + s.broker + ":1883";
+    $("brokerFoot").textContent = s.broker + ":1883";
+  }
+
+  const devs = s.devices || [];
+  if (!selDev && devs.length) {
+    const withData = devs.find((d) => d.age !== null);
+    selDev = (withData || devs[0]).name;
+    setTimeout(() => { loadHistory(true); loadDelta(); }, 0);
+  }
+
+  const anyData = devs.some((d) => d.age !== null);
+  if (!s.mqtt_connected) setPill("MQTT 未连接", "bad");
+  else if (s.gateway_availability === "offline") setPill("网关离线", "bad");
+  else if (!anyData) setPill("等待网关数据…", "wait");
+  else setPill("在线", "ok");
+
+  renderDevBar(s);
+
+  const dev = devs.find((d) => d.name === selDev) || null;
+  $("curDevName").textContent = dev ? dev.name : "--";
+  $("curDevMac").textContent = dev ? dev.mac : "";
+
+  const d = dev ? dev.latest : null;
+  if (d) {
+    $("temp").textContent = fmt(d.temperature, 2);
+    $("humi").textContent = fmt(d.humidity, 1);
+    $("batt").textContent = fmt(d.battery, 0);
+    $("battMeta").textContent = (typeof d.voltage === "number" && d.voltage > 0) ? fmt(d.voltage, 3) + " V" : "仅上报百分比";
+    $("rssi").textContent = fmt(d.rssi, 0);
+    $("tempMeta").textContent = "蓝牙广播值";
+    $("humiMeta").textContent = "蓝牙广播值";
+    $("age").textContent = dev.age === null ? "--" : dev.age.toFixed(0);
+    $("updatedAt").textContent = "更新于 " + timeStr(dev.last_seen);
+  } else {
+    ["temp", "humi", "batt", "rssi", "age"].forEach((id) => ($(id).textContent = "--"));
+    $("battMeta").textContent = "--";
+    $("tempMeta").textContent = "等待数据";
+    $("humiMeta").textContent = "等待数据";
+    $("updatedAt").textContent = "--";
+  }
+  $("count").textContent = s.messages || 0;
+}
+
+async function poll() {
+  try {
+    const res = await fetch("/api/state", { cache: "no-store" });
+    render(await res.json());
+  } catch (e) {
+    setPill("看板服务未连接", "bad");
+  }
+  setTimeout(poll, 1500);
+}
+
+let resizeTimer = null;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (chartT) chartT.resize();
+    if (chartH) chartH.resize();
+  }, 150);
+});
+
+poll();
+loadQueue();
+</script>
+</body>
+</html>

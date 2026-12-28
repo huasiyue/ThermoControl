@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# PlatformIO build artifacts
+esp32_mqtt_gateway/.pio/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Runtime data / local secrets
+dashboard/history.db
+esp32_mqtt_gateway/src/config.local.h
+.env
+*.local.*
